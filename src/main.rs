@@ -25,6 +25,7 @@ fn main() {
         menu.addItem(&entry);
         menu.addItem(&NSMenuItem::separatorItem(mtm));
     }
+    panel.paint();
     let login = unsafe {
         NSMenuItem::initWithTitle_action_keyEquivalent(
             NSMenuItem::alloc(mtm),

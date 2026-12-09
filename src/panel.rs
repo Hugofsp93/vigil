@@ -2,8 +2,8 @@ use std::cell::{Cell, RefCell};
 use std::time::{Duration, SystemTime};
 
 use objc2::rc::Retained;
-use objc2::runtime::NSObject;
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::runtime::{AnyObject, NSObject};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, class, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSBitmapImageRep, NSBox, NSBoxType, NSButton, NSColor, NSControlStateValueOff,
     NSControlStateValueOn, NSFont, NSFontWeightMedium, NSImage, NSImageNameStatusAvailable,
@@ -11,11 +11,9 @@ use objc2_app_kit::{
     NSView,
 };
 use objc2_foundation::{
-    NSBundle, NSData, NSInteger, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSTimer,
-    ns_string,
+    NSBundle, NSData, NSError, NSInteger, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
+    NSTimer, ns_string,
 };
-
-use objc2_service_management::{SMAppService, SMAppServiceStatus};
 
 use crate::power::Awake;
 
@@ -84,12 +82,12 @@ define_class!(
 
         #[unsafe(method(toggleLogin:))]
         fn toggle_login(&self, _item: &NSMenuItem) {
-            let app = unsafe { SMAppService::mainAppService() };
-            let result = unsafe {
-                if app.status() == SMAppServiceStatus::Enabled {
-                    app.unregisterAndReturnError()
+            let service = login_service();
+            let result: Result<(), Retained<NSError>> = unsafe {
+                if login_enabled(&service) {
+                    msg_send![&service, unregisterAndReturnError: _]
                 } else {
-                    app.registerAndReturnError()
+                    msg_send![&service, registerAndReturnError: _]
                 }
             };
             if let Err(e) = result {
@@ -99,7 +97,7 @@ define_class!(
 
         #[unsafe(method(validateMenuItem:))]
         fn validate_menu_item(&self, item: &NSMenuItem) -> bool {
-            let on = unsafe { SMAppService::mainAppService().status() } == SMAppServiceStatus::Enabled;
+            let on = login_enabled(&login_service());
             item.setState(if on { NSControlStateValueOn } else { NSControlStateValueOff });
             NSBundle::mainBundle().bundleIdentifier().is_some()
         }
@@ -147,7 +145,7 @@ impl Panel {
         self.paint();
     }
 
-    fn paint(&self) {
+    pub fn paint(&self) {
         let active = self.ivars().choice.get();
         for (bg, b) in self.ivars().buttons.borrow().iter() {
             let on = b.tag() == active && active != OFF;
@@ -187,7 +185,6 @@ impl Panel {
         ));
         view.addSubview(&dot);
         *self.ivars().dot.borrow_mut() = Some(dot);
-        self.paint();
         view
     }
 
@@ -206,7 +203,6 @@ impl Panel {
                 self.ivars().buttons.borrow_mut().push((bg, b));
             }
         }
-        self.paint();
         view
     }
 
@@ -265,6 +261,20 @@ impl Panel {
     }
 }
 
+#[link(name = "ServiceManagement", kind = "framework")]
+unsafe extern "C" {}
+
+const SM_ENABLED: NSInteger = 1;
+
+fn login_service() -> Retained<AnyObject> {
+    unsafe { msg_send![class!(SMAppService), mainAppService] }
+}
+
+fn login_enabled(service: &AnyObject) -> bool {
+    let status: NSInteger = unsafe { msg_send![service, status] };
+    status == SM_ENABLED
+}
+
 fn status_dot(on: bool) -> Retained<NSImage> {
     let name = unsafe {
         if on {
@@ -291,4 +301,27 @@ fn icon(pngs: [&[u8]; 2]) -> Retained<NSImage> {
         img.addRepresentation(&rep);
     }
     img
+}
+
+#[cfg(test)]
+mod tests {
+    use objc2::runtime::AnyClass;
+    use objc2::sel;
+
+    #[test]
+    fn service_management_selectors_exist() {
+        let cls = AnyClass::get(c"SMAppService").expect("SMAppService não encontrado");
+        assert!(cls.class_method(sel!(mainAppService)).is_some());
+        for s in [
+            sel!(status),
+            sel!(registerAndReturnError:),
+            sel!(unregisterAndReturnError:),
+        ] {
+            assert!(
+                cls.instance_method(s).is_some(),
+                "seletor inexistente: {s:?}"
+            );
+        }
+        super::login_enabled(&super::login_service());
+    }
 }
