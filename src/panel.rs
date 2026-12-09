@@ -44,7 +44,6 @@ const WIDTH: f64 = 2.0 * PAD_X + COLS as f64 * BTN_W + (COLS - 1) as f64 * GAP;
 const TITLE_H: f64 = 22.0;
 const TITLE_TOP: f64 = 14.0;
 const TITLE_BOTTOM: f64 = 10.0;
-const GRID_TOP: f64 = 6.0;
 
 fn green() -> Retained<NSColor> {
     NSColor::colorWithSRGBRed_green_blue_alpha(83.0 / 255.0, 176.0 / 255.0, 54.0 / 255.0, 1.0)
@@ -53,7 +52,6 @@ fn green() -> Retained<NSColor> {
 pub struct Ivars {
     item: Retained<NSStatusItem>,
     awake: RefCell<Option<Awake>>,
-    timer: RefCell<Option<Retained<NSTimer>>>,
     deadline: Cell<Option<SystemTime>>,
     choice: Cell<NSInteger>,
     buttons: RefCell<Vec<(Retained<NSBox>, Retained<NSButton>)>>,
@@ -113,41 +111,35 @@ impl Panel {
         let this = Self::alloc(mtm).set_ivars(Ivars {
             item,
             awake: RefCell::new(None),
-            timer: RefCell::new(None),
             deadline: Cell::new(None),
             choice: Cell::new(OFF),
             buttons: RefCell::new(Vec::new()),
             dot: RefCell::new(None),
         });
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
+        unsafe {
+            NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(
+                TICK_SECS,
+                &this,
+                sel!(tick:),
+                None,
+                true,
+            )
+        };
         this.set(OFF);
         this
     }
 
     fn set(&self, choice: NSInteger) {
         let iv = self.ivars();
-        if let Some(t) = iv.timer.take() {
-            t.invalidate();
-        }
         *iv.awake.borrow_mut() = if choice == OFF { None } else { Awake::hold() };
         let on = iv.awake.borrow().is_some();
         iv.choice.set(if on { choice } else { OFF });
 
-        let timed = on && choice > 0;
-        iv.deadline
-            .set(timed.then(|| SystemTime::now() + Duration::from_secs(choice as u64 * 3600)));
-        if timed {
-            let t = unsafe {
-                NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(
-                    TICK_SECS,
-                    self,
-                    sel!(tick:),
-                    None,
-                    true,
-                )
-            };
-            *iv.timer.borrow_mut() = Some(t);
-        }
+        iv.deadline.set(
+            (on && choice > 0)
+                .then(|| SystemTime::now() + Duration::from_secs(choice as u64 * 3600)),
+        );
 
         if let Some(button) = iv.item.button(self.mtm()) {
             button.setImage(Some(&icon(if on { AWAKE } else { ASLEEP })));
@@ -201,10 +193,10 @@ impl Panel {
 
     pub fn grid_view(&self) -> Retained<NSView> {
         let mtm = self.mtm();
-        let height = GRID_TOP + 2.0 * BTN_H + GAP + PAD_Y;
+        let height = 2.0 * (PAD_Y + BTN_H) + GAP;
         let view = NSView::initWithFrame(NSView::alloc(mtm), rect(0.0, 0.0, WIDTH, height));
 
-        let top = height - GRID_TOP - BTN_H;
+        let top = height - PAD_Y - BTN_H;
         for (r, row) in ROWS.iter().enumerate() {
             for (c, &choice) in row.iter().enumerate() {
                 let x = PAD_X + c as f64 * (BTN_W + GAP);
