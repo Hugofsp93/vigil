@@ -1,5 +1,6 @@
 <p align="center">
   <img src="assets/AppIcon.png" width="160" alt="Vigil, a grumpy pixel-art owl">
+  <img src="assets/AppIconSleep.png" width="160" alt="Vigil, a grumpy pixel-art owl">
 </p>
 
 <h1 align="center">Vigil</h1>
